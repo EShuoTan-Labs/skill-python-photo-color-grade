@@ -203,6 +203,51 @@ def sdr_xmp(packet, expected, length):
     return XMP + ET.tostring(expected, encoding="utf-8")
 
 
+def split_cover(data):
+    """Split the leading APP/COM records from the JPEG coding stream."""
+    if not data.startswith(b"\xff\xd8"):
+        raise ValueError("Invalid JPEG cover")
+    pos = 2
+    segments = []
+    while pos < len(data) and data[pos] == 255:
+        start = pos
+        while pos < len(data) and data[pos] == 255:
+            pos += 1
+        if pos >= len(data):
+            raise ValueError("Truncated JPEG marker")
+        marker = data[pos]
+        if not (0xe0 <= marker <= 0xef or marker == 0xfe):
+            return segments, data[start:]
+        size = int.from_bytes(data[pos + 1:pos + 3], "big")
+        end = pos + 1 + size
+        if size < 2 or end > len(data):
+            raise ValueError("Invalid JPEG segment length")
+        segments.append((data[pos + 3:end], data[start:end]))
+        pos = end
+    raise ValueError("Missing JPEG coding stream")
+
+
+def assemble_sdr_cover(source, graded, packet, updated):
+    original, _ = split_cover(source)
+    encoded, pixels = split_cover(graded)
+    profile = b"ICC_PROFILE\0"
+    icc = [raw for payload, raw in encoded if payload.startswith(profile)]
+    result = bytearray(b"\xff\xd8")
+    replaced = False
+    for payload, raw in original:
+        if payload == packet:
+            result.extend(raw[:-len(payload)-2] + struct.pack(">H", len(updated)+2) + updated)
+            replaced = True
+        elif payload.startswith(profile):
+            result.extend(b"".join(icc))
+            icc.clear()
+        elif not payload.startswith((b"MPF\0", b"urn:iso:std:iso:ts:21496:")):
+            result.extend(raw)
+    if not replaced:
+        raise ValueError("Motion XMP outside the supported JPEG header")
+    return bytes(result) + b"".join(icc) + pixels
+
+
 def finish_motion_photo(source, output, grade):
     with Image.open(source) as image:
         markers = getattr(image, "applist", ())
@@ -246,14 +291,9 @@ def finish_motion_photo(source, output, grade):
         for child in list(element):
             if any(e.get(ITEM + "Semantic") == "GainMap" for e in child) or child.tag.startswith(HDR):
                 element.remove(child)
-    extra = bytearray()
-    for name, payload in markers:
-        if payload == packet:
-            payload = sdr_xmp(packet, root, len(clip))
-        elif payload.startswith((b"Exif\0\0", b"ICC_PROFILE\0", b"JFIF\0", b"MPF\0",
-                                 b"urn:iso:std:iso:ts:21496:")):
-            continue
-        marker = 0xfe if name == "COM" else 0xe0 + int(name[3:])
-        extra.extend(bytes([255, marker]) + struct.pack(">H", len(payload) + 2) + payload)
-    cover = output.read_bytes()
-    output.write_bytes(cover[:2] + extra + cover[2:] + clip)
+    original = source.read_bytes()
+    if len(split_cover(original)[0]) != len(markers):
+        raise ValueError("Unsupported metadata interleaved with JPEG coding tables")
+    updated = sdr_xmp(packet, root, len(clip))
+    cover = assemble_sdr_cover(original, output.read_bytes(), packet, updated)
+    output.write_bytes(cover + clip)
