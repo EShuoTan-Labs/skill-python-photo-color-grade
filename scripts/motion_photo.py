@@ -1,4 +1,5 @@
 """Grade the embedded clip in a JPEG Motion Photo, retaining its camera tracks."""
+import io
 import bisect
 import json
 import re
@@ -227,6 +228,59 @@ def split_cover(data):
     raise ValueError("Missing JPEG coding stream")
 
 
+def refresh_thumbnail(exif, graded):
+    """Replace a JPEG IFD1 preview without relocating camera metadata."""
+    tiff = exif[6:]
+    order = {b"II": "<", b"MM": ">"}.get(tiff[:2])
+    if not order or len(tiff) < 8 or struct.unpack_from(order + "H", tiff, 2)[0] != 42:
+        return exif
+
+    def directory(offset):
+        if not offset or offset + 2 > len(tiff):
+            return None
+        count, = struct.unpack_from(order + "H", tiff, offset)
+        end = offset + 2 + 12 * count
+        return (range(offset + 2, end, 12), end) if end + 4 <= len(tiff) else None
+
+    main = directory(struct.unpack_from(order + "I", tiff, 4)[0])
+    if not main:
+        return exif
+    preview = directory(struct.unpack_from(order + "I", tiff, main[1])[0])
+    if not preview:
+        return exif
+    fields = {}
+    for pos in preview[0]:
+        tag, kind, count, value = struct.unpack_from(order + "HHII", tiff, pos)
+        if kind == 4 and count == 1:
+            fields[tag] = (pos + 8, value)
+    if not {513, 514} <= fields.keys():
+        return exif
+    offset_field, start = fields[513]
+    length_field, size = fields[514]
+    if start + size > len(tiff) or tiff[start:start + 2] != b"\xff\xd8":
+        return exif
+    with Image.open(io.BytesIO(tiff[start:start + size])) as old:
+        dimensions = old.size
+    with Image.open(io.BytesIO(graded)) as cover:
+        thumb = cover.convert("RGB").resize(dimensions, Image.Resampling.LANCZOS)
+    data = bytearray(tiff)
+    for quality in (90, 80, 65, 45, 25):
+        buffer = io.BytesIO()
+        thumb.save(buffer, "JPEG", quality=quality, optimize=True)
+        jpeg = buffer.getvalue()
+        if len(jpeg) <= size:
+            data[start:start + size] = jpeg.ljust(size, b"\0")
+            break
+        if len(exif) + len(jpeg) <= 65533:
+            struct.pack_into(order + "I", data, offset_field, len(data))
+            data.extend(jpeg)
+            break
+    else:
+        raise ValueError("Cannot fit the graded EXIF thumbnail in APP1")
+    struct.pack_into(order + "I", data, length_field, len(jpeg))
+    return exif[:6] + data
+
+
 def assemble_sdr_cover(source, graded, packet, updated):
     original, _ = split_cover(source)
     encoded, pixels = split_cover(graded)
@@ -238,6 +292,9 @@ def assemble_sdr_cover(source, graded, packet, updated):
         if payload == packet:
             result.extend(raw[:-len(payload)-2] + struct.pack(">H", len(updated)+2) + updated)
             replaced = True
+        elif payload.startswith(b"Exif\0\0"):
+            exif = refresh_thumbnail(payload, graded)
+            result.extend(raw[:-len(payload)-2] + struct.pack(">H", len(exif)+2) + exif)
         elif payload.startswith(profile):
             result.extend(b"".join(icc))
             icc.clear()
