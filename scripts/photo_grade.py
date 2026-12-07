@@ -14,6 +14,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -2110,7 +2111,24 @@ def run_grade(args: argparse.Namespace, settings: argparse.Namespace, recipe: di
         temporary.unlink(missing_ok=True)
 
 
-def _render_grade(args: argparse.Namespace, settings: argparse.Namespace, recipe: dict[str, Any]) -> dict[str, Any]:
+def _render_grade(args: argparse.Namespace, settings: argparse.Namespace, recipe: dict[str, Any],
+                  index: int = 1, total: int = 1) -> dict[str, Any]:
+    label = f"Rendering {index}/{total}"
+    print(label, file=sys.stderr, flush=True)
+    last_update = time.monotonic()
+
+    def progress():
+        nonlocal last_update
+        now = time.monotonic()
+        if now - last_update >= 10:
+            print(label, file=sys.stderr, flush=True)
+            last_update = now
+
+    def grade_component(pixels):
+        result = grade_pixels(pixels, settings)
+        progress()
+        return result
+
     source = Path(args.input).resolve()
     output = Path(args.output).resolve()
     requested_output_format, output_is_png = validate_grade_request(source, output, settings)
@@ -2124,6 +2142,7 @@ def _render_grade(args: argparse.Namespace, settings: argparse.Namespace, recipe
         strict_color_management=strict_color,
         preserve_png16=True,
     )
+    progress()
     before = image_metrics(rgb, alpha)
     diagnostics: dict[str, Any] = {}
     graded = grade_pixels(rgb, settings, diagnostics, alpha)
@@ -2137,8 +2156,12 @@ def _render_grade(args: argparse.Namespace, settings: argparse.Namespace, recipe
         settings.png_bit_depth,
         settings.png_dither,
     )
+    progress()
     if meta["format"] == "JPEG" and not output_is_png:
-        finish_motion_photo(source, output, lambda frame: grade_pixels(frame, settings))
+        try:
+            finish_motion_photo(source, output, grade_component)
+        except Exception:
+            raise ValueError("Could not complete JPEG rendering. Check the input, runtime dependencies, and available temporary storage.") from None
     check_rgb, check_alpha, check_meta = load_image(
         output,
         preserve_png16=output_is_png and settings.png_bit_depth == 16,
@@ -2482,13 +2505,13 @@ def run_grade_batch(args: argparse.Namespace) -> dict[str, Any]:
         for output, settings, recipe in entries:
             temporary = create_temp_path(output, "batch-render")
             prepared.append((output, temporary, settings, recipe))
-        for output, temporary, settings, recipe in prepared:
+        for index, (output, temporary, settings, recipe) in enumerate(prepared, 1):
             item_args = argparse.Namespace(
                 input=str(source),
                 output=str(temporary),
                 show_parameters=args.show_parameters,
             )
-            report = _render_grade(item_args, settings, recipe)
+            report = _render_grade(item_args, settings, recipe, index, len(prepared))
             report["output"] = str(output)
             reports.append(report)
         if args.report == "agent":

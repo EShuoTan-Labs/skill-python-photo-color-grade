@@ -54,7 +54,7 @@ def probe(path):
         "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_packets",
         "-show_entries", "stream=width,height,color_transfer,id,r_frame_rate:packet=pos,size,pts,dts",
         "-of", "json", str(path),
-    ]))
+    ], stderr=subprocess.DEVNULL))
 
 
 def render_clip(original, directory, grade):
@@ -74,9 +74,9 @@ def render_clip(original, directory, grade):
                        "-c:v", "libx264", "-threads", "2", "-g", "1", "-crf", "17",
                        "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries",
                        "bt709", "-color_trc", "iec61966-2-1", str(encoded)]
-    with subprocess.Popen(decode, stdout=subprocess.PIPE) as reader:
+    with subprocess.Popen(decode, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as reader:
         try:
-            with subprocess.Popen(encode, stdin=subprocess.PIPE) as writer:
+            with subprocess.Popen(encode, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL) as writer:
                 try:
                     while frame := reader.stdout.read(width * height * 3):
                         rgb = np.frombuffer(frame, np.uint8).reshape(height, width, 3)
