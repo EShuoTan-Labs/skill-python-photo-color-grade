@@ -15,7 +15,9 @@ def test_grade_embedded_clip_and_preserve_audio(tmp_path):
     source, output, recipe = write_inputs(tmp_path, ".jpg")
     ordinary = run_cli("grade", str(source), str(output), "--recipe", str(recipe))
     assert ordinary.returncode == 0, ordinary.stderr
-    assert ordinary.stderr.splitlines() == ["Rendering 1/1"]
+    first_line = ordinary.stderr.splitlines()[0]
+    assert first_line.startswith("Rendering 1/1.")
+    assert "Wait for the command to finish" in first_line
     video = tmp_path / "video.mp4"
     subprocess.run([
         "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x48:r=10",
@@ -32,7 +34,9 @@ def test_grade_embedded_clip_and_preserve_audio(tmp_path):
         handle.write(clip)
     result = run_cli("grade", str(source), str(output), "--recipe", str(recipe))
     assert result.returncode == 0, result.stderr
-    assert set(result.stderr.splitlines()) == {"Rendering 1/1"}
+    progress = result.stderr.splitlines()
+    assert progress[0] == first_line
+    assert all(line == "Rendering 1/1" for line in progress[1:])
     json.loads(result.stdout)
     with Image.open(output) as cover:
         length = int(ET.fromstring(cover.info["xmp"]).get(f"{{{camera}}}MicroVideoOffset"))
