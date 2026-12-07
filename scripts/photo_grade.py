@@ -2398,10 +2398,12 @@ def batch_report_for_agent(input_path: Path, reports: list[dict[str, Any]]) -> d
 
 def create_temp_path(output: Path, purpose: str) -> Path:
     output.parent.mkdir(parents=True, exist_ok=True)
+    temp_dir = Path.cwd() / "tmp"
+    temp_dir.mkdir(exist_ok=True)
     with tempfile.NamedTemporaryFile(
         prefix=f".{output.stem}.{purpose}-",
         suffix=output.suffix,
-        dir="/tmp",
+        dir=temp_dir,
         delete=False,
     ) as handle:
         return Path(handle.name)
