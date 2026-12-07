@@ -29,6 +29,8 @@ For hue controls, use the coordinate-specific fields in that reference: HSL is a
 
 ## Render
 
+Keep working files (including recipes, manifests, previews, and reports) under `/tmp`. Write only requested deliverables to the delivery directory. Use absolute delivery paths in the manifest.
+
 Write a `schema_version: 1` manifest containing one complete recipe and output path per result. Include only active parameter sections; neutral defaults are supplied by the script. Relative paths resolve from the manifest directory. Render each recipe independently from the original:
 
 ```bash
