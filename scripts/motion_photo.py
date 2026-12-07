@@ -1,6 +1,7 @@
 """Grade the embedded clip in a JPEG Motion Photo, retaining its camera tracks."""
 import bisect
 import json
+import re
 import shutil
 import struct
 import subprocess
@@ -175,6 +176,33 @@ def replace_samples(original, info, encoded, frames):
     return b"".join(box(k, rewrite(p, adjust=True) if k == b"moov" else p) for k, p in parts)
 
 
+def sdr_xmp(packet, expected, length):
+    """Keep the camera XML spelling when the edits match the intended SDR tree."""
+    raw = packet[len(XMP):]
+    item = rb"[ \t]*<rdf:li\b[^>]*>(?:(?!</?rdf:li\b)[\s\S])*?</rdf:li>"
+    raw = re.sub(item, lambda m: b"" if b'Item:Semantic="GainMap"' in m[0] else m[0], raw)
+    raw = re.sub(rb'\bhdrgm:[\w.-]+="[^"]*"', b"", raw)
+    digits = str(length).encode()
+
+    def update_item(match):
+        tag = match[0]
+        if b'Item:Semantic="MotionPhoto"' in tag:
+            tag = re.sub(rb'(Item:Length=")\d+(")', lambda m: m[1] + digits + m[2], tag)
+        return tag
+
+    raw = re.sub(rb"<Container:Item\b[^>]*>", update_item, raw)
+    raw = re.sub(rb'(GCamera:MicroVideoOffset=")\d+(")', lambda m: m[1] + digits + m[2], raw)
+    # Other cameras can use different prefixes or RDF layouts. Keep the
+    # existing serializer for layouts the surgical edits do not cover.
+    def signature(node):
+        return (node.tag, node.attrib, (node.text or "").strip(), (node.tail or "").strip(),
+                [signature(child) for child in node])
+
+    if signature(ET.fromstring(raw)) == signature(expected):
+        return XMP + raw
+    return XMP + ET.tostring(expected, encoding="utf-8")
+
+
 def finish_motion_photo(source, output, grade):
     with Image.open(source) as image:
         markers = getattr(image, "applist", ())
@@ -221,7 +249,7 @@ def finish_motion_photo(source, output, grade):
     extra = bytearray()
     for name, payload in markers:
         if payload == packet:
-            payload = XMP + ET.tostring(root, encoding="utf-8")
+            payload = sdr_xmp(packet, root, len(clip))
         elif payload.startswith((b"Exif\0\0", b"ICC_PROFILE\0", b"JFIF\0", b"MPF\0",
                                  b"urn:iso:std:iso:ts:21496:")):
             continue
