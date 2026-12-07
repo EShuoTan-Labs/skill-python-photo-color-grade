@@ -22,6 +22,7 @@ from PIL import Image, ImageCms, ImageFilter, PngImagePlugin
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
+from motion_photo import finish_motion_photo
 from png16 import chunk_types, inspect_ihdr, read_png16, write_png16
 
 
@@ -2129,6 +2130,8 @@ def _render_grade(args: argparse.Namespace, settings: argparse.Namespace, recipe
         settings.png_bit_depth,
         settings.png_dither,
     )
+    if meta["format"] == "JPEG" and not output_is_png:
+        finish_motion_photo(source, output, lambda frame: grade_pixels(frame, settings))
     check_rgb, check_alpha, check_meta = load_image(
         output,
         preserve_png16=output_is_png and settings.png_bit_depth == 16,
