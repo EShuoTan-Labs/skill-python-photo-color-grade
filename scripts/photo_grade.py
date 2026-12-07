@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import importlib.metadata
 import io
 import json
 import math
 import platform
 import re
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -2090,13 +2092,18 @@ def run_grade(args: argparse.Namespace, settings: argparse.Namespace, recipe: di
     source = Path(args.input).resolve()
     output = Path(args.output).resolve()
     validate_grade_request(source, output, settings)
-    temporary = create_sibling_temp_path(output, "grade-render")
+    temporary = create_temp_path(output, "grade-render")
     try:
         temporary_args = argparse.Namespace(
             input=str(source), output=str(temporary), show_parameters=args.show_parameters
         )
         result = _render_grade(temporary_args, settings, recipe)
-        temporary.replace(output)
+        try:
+            temporary.replace(output)
+        except OSError as exc:
+            if exc.errno != errno.EXDEV:
+                raise
+            publish_batch_outputs([(output, temporary)])
         result["output"] = str(output)
         return result
     finally:
@@ -2389,15 +2396,30 @@ def batch_report_for_agent(input_path: Path, reports: list[dict[str, Any]]) -> d
     }
 
 
-def create_sibling_temp_path(output: Path, purpose: str) -> Path:
+def create_temp_path(output: Path, purpose: str) -> Path:
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(
         prefix=f".{output.stem}.{purpose}-",
         suffix=output.suffix,
-        dir=output.parent,
+        dir="/tmp",
         delete=False,
     ) as handle:
         return Path(handle.name)
+
+
+def move_staged_file(source: Path, destination: Path) -> None:
+    try:
+        source.replace(destination)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        try:
+            shutil.copy2(source, destination)
+            source.unlink()
+        except Exception:
+            if destination.is_file():
+                destination.unlink()
+            raise
 
 
 def publish_batch_outputs(rendered: list[tuple[Path, Path]]) -> None:
@@ -2408,16 +2430,16 @@ def publish_batch_outputs(rendered: list[tuple[Path, Path]]) -> None:
             if not final.exists():
                 backups[final] = None
                 continue
-            backup = create_sibling_temp_path(final, "batch-backup")
+            backup = create_temp_path(final, "batch-backup")
             try:
-                final.replace(backup)
+                move_staged_file(final, backup)
             except Exception:
                 backup.unlink(missing_ok=True)
                 raise
             backups[final] = backup
 
         for final, temporary in rendered:
-            temporary.replace(final)
+            move_staged_file(temporary, final)
             published.append(final)
     except Exception as publish_error:
         rollback_errors: list[str] = []
@@ -2430,7 +2452,7 @@ def publish_batch_outputs(rendered: list[tuple[Path, Path]]) -> None:
             if backup is None or not backup.exists():
                 continue
             try:
-                backup.replace(final)
+                move_staged_file(backup, final)
             except Exception as exc:
                 rollback_errors.append(f"restore {final} from {backup}: {exc}")
         if rollback_errors:
@@ -2456,7 +2478,7 @@ def run_grade_batch(args: argparse.Namespace) -> dict[str, Any]:
     reports: list[dict[str, Any]] = []
     try:
         for output, settings, recipe in entries:
-            temporary = create_sibling_temp_path(output, "batch-render")
+            temporary = create_temp_path(output, "batch-render")
             prepared.append((output, temporary, settings, recipe))
         for output, temporary, settings, recipe in prepared:
             item_args = argparse.Namespace(
