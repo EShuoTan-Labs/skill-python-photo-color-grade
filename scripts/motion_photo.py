@@ -203,7 +203,9 @@ def finish_motion_photo(source, output, grade):
         clip = handle.read()
     if clip[4:8] != b"ftyp":
         raise ValueError("Invalid Motion Photo video offset")
-    with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+    temp_dir = Path.cwd() / "tmp"
+    temp_dir.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=temp_dir) as tmp:
         clip = render_clip(clip, Path(tmp), grade)
     if motion is not None:
         motion.set(ITEM + "Length", str(len(clip)))
