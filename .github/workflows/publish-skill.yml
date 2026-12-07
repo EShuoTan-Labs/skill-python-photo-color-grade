@@ -15,6 +15,7 @@ concurrency:
 
 jobs:
   test:
+    needs: publish
     name: Test and validate skill
     runs-on: ubuntu-latest
 
@@ -53,7 +54,6 @@ jobs:
   publish:
     name: Build and publish skill-python-photo-color-grade.zip
     runs-on: ubuntu-latest
-    needs: test
 
     steps:
       - name: Check out the triggering commit
