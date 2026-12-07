@@ -13,6 +13,9 @@ from test_cli import run_cli, write_inputs
                     reason="Motion Photo integration requires FFmpeg")
 def test_grade_embedded_clip_and_preserve_audio(tmp_path):
     source, output, recipe = write_inputs(tmp_path, ".jpg")
+    ordinary = run_cli("grade", str(source), str(output), "--recipe", str(recipe))
+    assert ordinary.returncode == 0, ordinary.stderr
+    assert ordinary.stderr.splitlines() == ["Rendering 1/1"]
     video = tmp_path / "video.mp4"
     subprocess.run([
         "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x48:r=10",
@@ -29,6 +32,8 @@ def test_grade_embedded_clip_and_preserve_audio(tmp_path):
         handle.write(clip)
     result = run_cli("grade", str(source), str(output), "--recipe", str(recipe))
     assert result.returncode == 0, result.stderr
+    assert set(result.stderr.splitlines()) == {"Rendering 1/1"}
+    json.loads(result.stdout)
     with Image.open(output) as cover:
         length = int(ET.fromstring(cover.info["xmp"]).get(f"{{{camera}}}MicroVideoOffset"))
     graded = tmp_path / "graded.mp4"
@@ -51,3 +56,10 @@ def test_grade_embedded_clip_and_preserve_audio(tmp_path):
         assert original == rendered
     subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", str(graded),
                     "-f", "null", "-"], check=True)
+
+    source.write_bytes(source.read_bytes()[:-len(clip)] + bytes(len(clip)))
+    failed = run_cli("grade", str(source), str(output), "--recipe", str(recipe))
+    assert failed.returncode == 2
+    assert failed.stdout == ""
+    assert failed.stderr.splitlines()[-1].startswith("error: Could not complete JPEG rendering.")
+    assert not any(term in failed.stderr.lower() for term in ("motion", "video", "mp4", "ffmpeg"))
