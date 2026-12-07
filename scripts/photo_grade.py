@@ -2114,7 +2114,8 @@ def run_grade(args: argparse.Namespace, settings: argparse.Namespace, recipe: di
 def _render_grade(args: argparse.Namespace, settings: argparse.Namespace, recipe: dict[str, Any],
                   index: int = 1, total: int = 1) -> dict[str, Any]:
     label = f"Rendering {index}/{total}"
-    print(label, file=sys.stderr, flush=True)
+    print(f"{label}. This step may take a while. Wait for the command to finish, even if the counter stays the same.",
+          file=sys.stderr, flush=True)
     last_update = time.monotonic()
 
     def progress():
