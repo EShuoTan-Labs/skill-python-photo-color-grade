@@ -37,6 +37,8 @@ python "<skill-dir>/scripts/photo_grade.py" grade-batch "<input>" --manifest "<b
 
 For one result, use `grade "<input>" "<output>" --recipe "<recipe.json>" --report agent`. Both commands verify encoded outputs before publishing. The batch validates all recipes first and publishes the complete set after verification.
 
+用户明确要求final版本时才打开 `--finalize` 开关。
+
 启动 `grade` 或 `grade-batch` 后，只等待该进程直到它退出，不用做其它事。即使耗时较长或进度不变，也继续等待。成功后按既定流程继续。
 
 Keep the original, manifest, final recipes, and render report available for reproducible follow-ups. Name finals `<original-stem>_<style-id><intensity>_<direction-name><extension>`; sanitize characters forbidden in filenames.
