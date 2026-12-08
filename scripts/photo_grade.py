@@ -2096,7 +2096,8 @@ def run_grade(args: argparse.Namespace, settings: argparse.Namespace, recipe: di
     temporary = create_temp_path(output, "grade-render")
     try:
         temporary_args = argparse.Namespace(
-            input=str(source), output=str(temporary), show_parameters=args.show_parameters
+            input=str(source), output=str(temporary), show_parameters=args.show_parameters,
+            finalize=getattr(args, "finalize", False),
         )
         result = _render_grade(temporary_args, settings, recipe)
         try:
@@ -2158,7 +2159,7 @@ def _render_grade(args: argparse.Namespace, settings: argparse.Namespace, recipe
         settings.png_dither,
     )
     progress()
-    if meta["format"] == "JPEG" and not output_is_png:
+    if args.finalize and meta["format"] == "JPEG" and not output_is_png:
         try:
             finish_motion_photo(source, output, grade_component)
         except Exception:
@@ -2511,6 +2512,7 @@ def run_grade_batch(args: argparse.Namespace) -> dict[str, Any]:
                 input=str(source),
                 output=str(temporary),
                 show_parameters=args.show_parameters,
+                finalize=getattr(args, "finalize", False),
             )
             report = _render_grade(item_args, settings, recipe, index, len(prepared))
             report["output"] = str(output)
@@ -2789,11 +2791,13 @@ def build_parser() -> argparse.ArgumentParser:
     analyze_parser.add_argument("--pretty", action="store_true")
     grade_parser = sub.add_parser("grade", help="Apply one non-generative color grade")
     add_grade_arguments(grade_parser)
+    grade_parser.add_argument("--finalize", action="store_true", help="Render the final version")
     batch_parser = sub.add_parser(
         "grade-batch",
         help="Apply multiple independent grades from one manifest",
     )
     batch_parser.add_argument("input")
+    batch_parser.add_argument("--finalize", action="store_true", help="Render the final version")
     batch_parser.add_argument("--manifest", required=True)
     batch_parser.add_argument(
         "--show-parameters",

@@ -32,7 +32,10 @@ def test_grade_embedded_clip_and_preserve_audio(tmp_path):
     image.save(source, xmp=xmp)
     with source.open("ab") as handle:
         handle.write(clip)
-    result = run_cli("grade", str(source), str(output), "--recipe", str(recipe))
+    preview = run_cli("grade", str(source), str(output), "--recipe", str(recipe))
+    assert preview.returncode == 0, preview.stderr
+    assert output.read_bytes().endswith(b"\xff\xd9")
+    result = run_cli("grade", str(source), str(output), "--recipe", str(recipe), "--finalize")
     assert result.returncode == 0, result.stderr
     progress = result.stderr.splitlines()
     assert progress[0] == first_line
@@ -62,7 +65,7 @@ def test_grade_embedded_clip_and_preserve_audio(tmp_path):
                     "-f", "null", "-"], check=True)
 
     source.write_bytes(source.read_bytes()[:-len(clip)] + bytes(len(clip)))
-    failed = run_cli("grade", str(source), str(output), "--recipe", str(recipe))
+    failed = run_cli("grade", str(source), str(output), "--recipe", str(recipe), "--finalize")
     assert failed.returncode == 2
     assert failed.stdout == ""
     assert failed.stderr.splitlines()[-1].startswith("error: Could not complete JPEG rendering.")
