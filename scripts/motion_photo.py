@@ -205,11 +205,12 @@ def sdr_xmp(packet, expected, length):
 
 
 def split_cover(data):
-    """Split the leading APP/COM records from the JPEG coding stream."""
+    """Collect APP/COM anywhere before the first scan, keeping coding bytes intact."""
     if not data.startswith(b"\xff\xd8"):
         raise ValueError("Invalid JPEG cover")
     pos = 2
     segments = []
+    coding = []
     while pos < len(data) and data[pos] == 255:
         start = pos
         while pos < len(data) and data[pos] == 255:
@@ -217,13 +218,19 @@ def split_cover(data):
         if pos >= len(data):
             raise ValueError("Truncated JPEG marker")
         marker = data[pos]
-        if not (0xe0 <= marker <= 0xef or marker == 0xfe):
-            return segments, data[start:]
+        if marker == 0xda:  # SOS: never interpret compressed data or the appended MP4.
+            return segments, b"".join(coding) + data[start:]
+        if marker in (0x00, 0x01) or 0xd0 <= marker <= 0xd9:
+            raise ValueError("Unexpected JPEG marker before first scan")
         size = int.from_bytes(data[pos + 1:pos + 3], "big")
         end = pos + 1 + size
         if size < 2 or end > len(data):
             raise ValueError("Invalid JPEG segment length")
-        segments.append((data[pos + 3:end], data[start:end]))
+        if 0xe0 <= marker <= 0xef or marker == 0xfe:
+            segments.append((data[pos + 3:end], data[start:end]))
+        else:
+            # vivo Gallery may place MPF and APP11 after the Huffman tables.
+            coding.append(data[start:end])
         pos = end
     raise ValueError("Missing JPEG coding stream")
 
@@ -333,6 +340,9 @@ def finish_motion_photo(source, output, grade):
         clip = handle.read()
     if clip[4:8] != b"ftyp":
         raise ValueError("Invalid Motion Photo video offset")
+    original = source.read_bytes()
+    if len(split_cover(original)[0]) != len(markers):
+        raise ValueError("Incomplete JPEG metadata")
     temp_dir = Path.cwd() / "tmp"
     temp_dir.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=temp_dir) as tmp:
@@ -348,9 +358,6 @@ def finish_motion_photo(source, output, grade):
         for child in list(element):
             if any(e.get(ITEM + "Semantic") == "GainMap" for e in child) or child.tag.startswith(HDR):
                 element.remove(child)
-    original = source.read_bytes()
-    if len(split_cover(original)[0]) != len(markers):
-        raise ValueError("Unsupported metadata interleaved with JPEG coding tables")
     updated = sdr_xmp(packet, root, len(clip))
     cover = assemble_sdr_cover(original, output.read_bytes(), packet, updated)
     output.write_bytes(cover + clip)

@@ -11,7 +11,8 @@ from test_cli import run_cli, write_inputs
 
 @pytest.mark.skipif(not all(shutil.which(t) for t in ("ffmpeg", "ffprobe")),
                     reason="Motion Photo integration requires FFmpeg")
-def test_grade_embedded_clip_and_preserve_audio(tmp_path):
+@pytest.mark.parametrize("late_metadata", [False, True], ids=["standard", "vivo-gallery"])
+def test_grade_embedded_clip_and_preserve_audio(tmp_path, late_metadata):
     source, output, recipe = write_inputs(tmp_path, ".jpg")
     ordinary = run_cli("grade", str(source), str(output), "--recipe", str(recipe))
     assert ordinary.returncode == 0, ordinary.stderr
@@ -30,6 +31,15 @@ def test_grade_embedded_clip_and_preserve_audio(tmp_path):
            f'c:MicroVideoOffset="{len(clip)}"/>').encode()
     image = Image.open(source).copy()
     image.save(source, xmp=xmp)
+    if late_metadata:
+        # Simulate Gallery placing APP2 and APP11 after the coding tables.
+        jpeg = source.read_bytes()
+        scan = jpeg.index(b"\xff\xda")
+        assert jpeg.index(b"\xff\xc4") < scan
+        app11 = b"\xff\xeb\x00\x09JP\x00test"
+        hdr = b"urn:iso:std:iso:ts:21496:-1\x00\x00\x00\x00\x00"
+        app2 = b"\xff\xe2" + (len(hdr) + 2).to_bytes(2, "big") + hdr
+        source.write_bytes(jpeg[:scan] + app2 + app11 + jpeg[scan:])
     with source.open("ab") as handle:
         handle.write(clip)
     preview = run_cli("grade", str(source), str(output), "--recipe", str(recipe))
@@ -42,6 +52,10 @@ def test_grade_embedded_clip_and_preserve_audio(tmp_path):
     assert all(line == "Rendering 1/1" for line in progress[1:])
     json.loads(result.stdout)
     with Image.open(output) as cover:
+        cover.load()
+        if late_metadata:
+            assert cover.applist.count(("APP11", app11[4:])) == 1
+            assert ("APP2", hdr) not in cover.applist
         length = int(ET.fromstring(cover.info["xmp"]).get(f"{{{camera}}}MicroVideoOffset"))
     graded = tmp_path / "graded.mp4"
     graded.write_bytes(output.read_bytes()[-length:])
